@@ -81,11 +81,13 @@ mod py {
         Ok(py.detach(|| em::Mixture::new(a, b).log_lhd(&theta4(theta))))
     }
 
-    /// em_iteration(z1, z2, theta0, max_iter, eps, bounds) -> ((mu, sigma, rho, p), lhd, hit_bound)
+    /// em_iteration(z1, z2, theta0, max_iter, eps, bounds, threads=1) -> ((mu, sigma, rho, p), lhd, hit_bound)
     ///
     /// bounds = (min_mu, min_sigma, min_rho, max_rho, min_mix, max_mix).
     /// Raises AssertionError where the original asserted that the likelihood increased.
     #[pyfunction]
+    #[pyo3(signature = (z1, z2, theta0, max_iter, eps, bounds, threads=1))]
+    #[allow(clippy::too_many_arguments)]
     fn em_iteration(
         py: Python<'_>,
         z1: PyReadonlyArray1<'_, f64>,
@@ -94,13 +96,14 @@ mod py {
         max_iter: usize,
         eps: f64,
         bounds: (f64, f64, f64, f64, f64, f64),
+        threads: usize,
     ) -> PyResult<((f64, f64, f64, f64), f64, bool)> {
         let (a, b) = (z1.as_slice()?, z2.as_slice()?);
         let bounds = em::Bounds {
             min_mu: bounds.0, min_sigma: bounds.1, min_rho: bounds.2,
             max_rho: bounds.3, min_mix: bounds.4, max_mix: bounds.5,
         };
-        match py.detach(|| em::em_iteration(a, b, theta4(theta0), max_iter, eps, &bounds)) {
+        match py.detach(|| em::em_iteration(a, b, theta4(theta0), max_iter, eps, &bounds, threads)) {
             em::EmOutcome::Done(t, lhd, hit) => Ok(((t[0], t[1], t[2], t[3]), lhd, hit)),
             em::EmOutcome::LikelihoodDecreased { new_lhd, prev_lhd } => Err(PyAssertionError::new_err(
                 format!("EM log likelihood decreased: {} < {}", new_lhd, prev_lhd),

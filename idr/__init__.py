@@ -29,6 +29,13 @@ def log(*args, level=None):
 VERBOSE = False
 QUIET = False
 PROFILE = False
+#: threads for the element-wise EM work (results do not depend on it);
+#: new CLI: -@/--threads, legacy CLI: environment variable IDR_THREADS
+import os as _os
+try:
+    THREADS = max(1, int(_os.environ.get("IDR_THREADS", "1")))
+except ValueError:
+    THREADS = 1
 
 ## idr.py config options
 MAX_ITER_DEFAULT = 3000

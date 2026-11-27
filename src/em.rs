@@ -54,11 +54,15 @@ pub struct Mixture<'a> {
     z1: &'a [f64],
     z2: &'a [f64],
     exp_noise: Vec<f64>,
+    /// number of threads for the element-wise E-step work
+    pub threads: usize,
     // scratch buffers reused across steps
-    signal: Vec<f64>,
-    total: Vec<f64>,
     tmp: Vec<f64>,
+    ez_scratch: Vec<f64>,
 }
+
+/// Below this many elements per thread, threading costs more than it saves.
+const MIN_ELEMENTS_PER_THREAD: usize = 16384;
 
 impl<'a> Mixture<'a> {
     pub fn new(z1: &'a [f64], z2: &'a [f64]) -> Self {
@@ -71,38 +75,56 @@ impl<'a> Mixture<'a> {
             .map(|(&a, &b)| log_density(a, b, 0.0, 1.0, 0.0, c, denom).exp())
             .collect();
         let n = z1.len();
-        Mixture { z1, z2, exp_noise, signal: vec![0.0; n], total: vec![0.0; n], tmp: vec![0.0; n] }
+        Mixture { z1, z2, exp_noise, threads: 1, tmp: vec![0.0; n], ez_scratch: vec![0.0; n] }
     }
 
-    /// Fill `signal` = p*exp(signal log density) and `total` = signal + (1-p)*exp(noise).
-    fn fill_terms(&mut self, theta: &Theta) {
+    /// E-step at theta: fills `ez` (posterior membership) and returns the log likelihood.
+    ///
+    /// Element-wise work (exp/ln, the expensive part) is split over `threads` threads;
+    /// each element is computed exactly as before, and the reduction is done afterwards
+    /// in the fixed numpy-1.21 order, so the result does not depend on `threads`.
+    pub fn e_step(&mut self, theta: &Theta, ez: &mut [f64]) -> f64 {
         let [mu, sigma, rho, p] = *theta;
         let c = log_density_const(sigma, rho);
         let denom = 2.0 * (1.0 - rho * rho);
         let two_rho = 2.0 * rho;
         let q = 1.0 - p;
-        for i in 0..self.z1.len() {
-            let s = p * log_density(self.z1[i], self.z2[i], mu, sigma, two_rho, c, denom).exp();
-            self.signal[i] = s;
-            self.total[i] = s + q * self.exp_noise[i];
-        }
-    }
-
-    /// Total log likelihood (`calc_gaussian_mix_log_lhd`).
-    pub fn log_lhd(&mut self, theta: &Theta) -> f64 {
-        self.fill_terms(theta);
-        for i in 0..self.total.len() {
-            self.tmp[i] = self.total[i].ln();
+        let kernel = |z1: &[f64], z2: &[f64], noise: &[f64], log_total: &mut [f64], ez: &mut [f64]| {
+            for i in 0..z1.len() {
+                // original: p*exp(s) / (p*exp(s) + (1-p)*exp(noise)), log(...).sum()
+                let signal = p * log_density(z1[i], z2[i], mu, sigma, two_rho, c, denom).exp();
+                let total = signal + q * noise[i];
+                log_total[i] = total.ln();
+                ez[i] = signal / total;
+            }
+        };
+        let n = self.z1.len();
+        let threads = self.threads.max(1).min(n / MIN_ELEMENTS_PER_THREAD).max(1);
+        if threads == 1 {
+            kernel(self.z1, self.z2, &self.exp_noise, &mut self.tmp, ez);
+        } else {
+            let chunk = n.div_ceil(threads);
+            std::thread::scope(|scope| {
+                let parts = self
+                    .z1
+                    .chunks(chunk)
+                    .zip(self.z2.chunks(chunk))
+                    .zip(self.exp_noise.chunks(chunk))
+                    .zip(self.tmp.chunks_mut(chunk))
+                    .zip(ez.chunks_mut(chunk));
+                for ((((a, b), e), lt), z) in parts {
+                    scope.spawn(move || kernel(a, b, e, lt, z));
+                }
+            });
         }
         legacy_sum(&self.tmp)
     }
 
-    /// Log likelihood and posterior membership probabilities ez at theta.
-    pub fn log_lhd_and_post(&mut self, theta: &Theta, ez: &mut [f64]) -> f64 {
-        let lhd = self.log_lhd(theta);
-        for i in 0..ez.len() {
-            ez[i] = self.signal[i] / self.total[i];
-        }
+    /// Total log likelihood (`calc_gaussian_mix_log_lhd`).
+    pub fn log_lhd(&mut self, theta: &Theta) -> f64 {
+        let mut ez = std::mem::take(&mut self.ez_scratch);
+        let lhd = self.e_step(theta, &mut ez);
+        self.ez_scratch = ez;
         lhd
     }
 
@@ -169,16 +191,18 @@ pub fn em_iteration(
     max_iter: usize,
     eps: f64,
     bounds: &Bounds,
+    threads: usize,
 ) -> EmOutcome {
     let mut mix = Mixture::new(z1, z2);
+    mix.threads = threads;
     let mut ez = vec![0.0; z1.len()];
-    let mut prev_lhd = mix.log_lhd_and_post(&theta0, &mut ez);
+    let mut prev_lhd = mix.e_step(&theta0, &mut ez);
     let mut theta = theta0;
     let mut new_lhd = prev_lhd;
     for _ in 0..max_iter {
         let (t, changed) = clip(mix.m_step(&ez), bounds);
         theta = t;
-        new_lhd = mix.log_lhd_and_post(&theta, &mut ez);
+        new_lhd = mix.e_step(&theta, &mut ez);
         if changed {
             return EmOutcome::Done(theta, new_lhd, true);
         }
@@ -215,10 +239,19 @@ mod tests {
         }
         let theta0 = [0.1, 1.0, 0.2, 0.5];
         let l0 = Mixture::new(&z1, &z2).log_lhd(&theta0);
-        match em_iteration(&z1, &z2, theta0, 30, 1e-7, &bounds()) {
-            EmOutcome::Done(t, l, _) => { assert!(l > l0); assert!(t[0] > 0.5); }
+        let run = |threads| match em_iteration(&z1, &z2, theta0, 30, 1e-7, &bounds(), threads) {
+            EmOutcome::Done(t, l, _) => (t, l),
             other => panic!("{:?}", other),
-        }
+        };
+        let (t, l) = run(1);
+        assert!(l > l0);
+        assert!(t[0] > 0.5);
+        // threading must not change a single bit
+        let big: Vec<f64> = z1.iter().cycle().take(50000).cloned().collect();
+        let big2: Vec<f64> = z2.iter().cycle().take(50000).cloned().collect();
+        let a = em_iteration(&big, &big2, theta0, 5, 1e-7, &bounds(), 1);
+        let b = em_iteration(&big, &big2, theta0, 5, 1e-7, &bounds(), 3);
+        assert_eq!(format!("{:?}", a), format!("{:?}", b));
     }
 
     #[test]

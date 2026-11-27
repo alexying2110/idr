@@ -128,6 +128,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="accept negative ranking values")
     p.add_argument("--dont-filter-peaks-below-noise-mean", action="store_true",
                    help="do not force local IDR=1 for peaks below the noise mean")
+    p.add_argument("-@", "--threads", type=int, default=idr.THREADS,
+                   help="threads for the EM step; output is identical for any value "
+                        "(default: %(default)s, or $IDR_THREADS)")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     p.add_argument("-q", "--quiet", action="store_true", help="no status messages")
     p.add_argument("-V", "--version", action="version", version="IDR %s" % idr.__version__)
@@ -180,6 +183,7 @@ def resolve(argv: List[str]) -> Tuple[argparse.Namespace, dict]:
         max_iter=a.max_iter, convergence_eps=a.convergence_eps,
         only_merge_peaks=a.only_merge_peaks, verbose=a.verbose, quiet=a.quiet,
         thresholded_output_file="%s.idr%g.txt" % (prefix, a.threshold),
+        threads=max(1, a.threads),
     )
     meta = {"out_dir": out_dir, "replicate_1": reps[0], "replicate_2": reps[1],
             "peak_list": a.peak_list or "none", "input_type": input_type}
@@ -225,6 +229,7 @@ def run_new(argv: List[str]) -> None:
     ns.output_file = open(ns.output_file, "w")
     ns.log_output_file = open(ns.log_output_file, "w")
     idr.log_ofp = ns.log_output_file
+    idr.THREADS = ns.threads
     legacy.finalize_args(ns)
     try:
         run(ns)

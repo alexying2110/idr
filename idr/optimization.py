@@ -163,7 +163,7 @@ def EM_iteration(z1, z2, prev_theta, max_iter,
         numpy.ascontiguousarray(z1, dtype=float), numpy.ascontiguousarray(z2, dtype=float),
         tuple(float(x) for x in prev_theta), int(max_iter), float(eps),
         (idr.MIN_MU, idr.MIN_SIGMA, idr.MIN_RHO, idr.MAX_RHO,
-         idr.MIN_MIX_PARAM, idr.MAX_MIX_PARAM))
+         idr.MIN_MIX_PARAM, idr.MAX_MIX_PARAM), idr.THREADS)
     return numpy.array(theta), lhd, hit_bound
 
 
