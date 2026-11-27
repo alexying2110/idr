@@ -6,7 +6,7 @@ import math
 
 import numpy
 
-from scipy.stats.stats import rankdata
+from scipy.stats import rankdata
 
 from collections import namedtuple, defaultdict, OrderedDict
 from itertools import chain
@@ -296,8 +296,8 @@ def build_rank_vectors(merged_peaks):
     rank1 = numpy.lexsort((numpy.random.random(len(s1)), s1)).argsort()
     rank2 = numpy.lexsort((numpy.random.random(len(s2)), s2)).argsort()
     
-    return ( numpy.array(rank1, dtype=numpy.int), 
-             numpy.array(rank2, dtype=numpy.int) )
+    return ( numpy.array(rank1, dtype=numpy.int_), 
+             numpy.array(rank2, dtype=numpy.int_) )
 
 def build_idr_output_line_with_bed6(
         m_pk, IDR, localIDR, output_file_type, signal_type, 
@@ -402,7 +402,7 @@ def calc_global_IDR(localIDR):
     ordered_local_idr_ranks = rankdata( ordered_local_idr, method='max' )
     IDR = []
     for i, rank in enumerate(ordered_local_idr_ranks):
-        IDR.append(ordered_local_idr[:rank].mean())
+        IDR.append(ordered_local_idr[:int(rank)].mean())
     IDR = numpy.array(IDR)[local_idr_order.argsort()]
     return IDR
 

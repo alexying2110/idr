@@ -52,3 +52,8 @@ docs/_build/
 
 # PyBuilder
 target/
+build/
+*.egg-info/
+*.so
+target/
+__pycache__/
