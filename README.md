@@ -9,42 +9,36 @@ Irreproducible Discovery Rate (IDR)
 Installation
 ------------
 
-* Get the current repo
-```
-wget https://github.com/kundajelab/idr/archive/2.0.4.zip
-```
-
-* Install the dependencies
-- python3
-- python3 headers 
-- numpy
-- setuptools
-- matplotlib (only required for plotting the results)
-
-In Ubuntu 14.04+ one can run: 
-(sudo) apt-get install python3-dev python3-numpy python3-setuptools python3-matplotlib
-
-In a shared environment, the dependencies and idr package may need to be installed locally. [Anaconda](http://continuum.io/downloads#py34) largely automates this process. To install anaconda, which includes all the neessary dependencies:
+This fork (2.1) runs on current Python (3.8 to 3.12+) with numpy 1.x or 2.x and scipy.
+The numerical hot paths are in Rust (PyO3), so building from source needs a Rust toolchain:
 
 ```
-Download [Anaconda3-2.2.0-Linux-x86_64.sh](http://continuum.io/downloads#py34) 
-bash Anaconda3-2.2.0-Linux-x86_64.sh
+pip install .            # builds the Rust extension with maturin
+pip install .[plot]      # + matplotlib for --plot
 ```
 
-* Download and unzip the idr code
-```
-wget https://github.com/kundajelab/idr/archive/2.0.4.zip
-unzip 2.0.4.zip
-cd 2.0.4/
-```
+Output is byte-identical to IDR 2.0.4.2 (see `docs/idr.md`, Notes, and `BUGS.md`), and the
+legacy command line used by the ENCODE pipelines is unchanged. On an ENCODE CTCF TF ChIP-seq
+run (300k relaxed peaks per replicate + pooled peaks) it is several times faster than 2.0.4.2
+(see the fork's `bench/` results).
 
-* Then install idr 
-```
-python3 setup.py install
-```
+What changed for speed, all without changing a single output byte:
+* the pseudo values (inverse mixture CDF, sequential bisection) are computed once per
+  iteration for both replicates instead of twice, in Rust;
+* the EM inner loop runs in Rust with numpy's element-wise operation order and summation order;
+* the global IDR, an O(N^2) loop of prefix means, is computed in O(N log N) with the same
+  summation tree.
 
 Usage
 -----
+
+New interface (see `docs/idr.md` for every flag):
+
+```
+idr rep1.narrowPeak.gz rep2.narrowPeak.gz -p pooled.narrowPeak.gz -r p.value -t 0.05 -o idr_out
+```
+
+The original interface below keeps working unchanged.
 
 List all the options
  
