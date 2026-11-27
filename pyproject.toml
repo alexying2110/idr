@@ -1,0 +1,31 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "idr"
+dynamic = ["version"]
+description = "IDR: measure the reproducibility of replicated ChIP-seq/ATAC-seq peak calls (Li et al. 2011)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "GPL-2.0-or-later" }
+authors = [{ name = "Nathan Boley", email = "npboley@gmail.com" }]
+dependencies = ["numpy>=1.19", "scipy>=1.5"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "License :: OSI Approved :: GNU General Public License v2 or later (GPLv2+)",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+test = ["pytest"]
+
+[project.scripts]
+idr = "idr.cli:main"
+
+[tool.maturin]
+module-name = "idr._core"
+python-packages = ["idr"]
+features = ["pyo3/extension-module"]
